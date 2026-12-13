@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nest Homes Voice Agent</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--ink:#15201c;--mute:#66746e;--line:#dde4e1;--accent:#0b7a5a;--warn:#a85b00;--bad:#b3261e}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;gap:16px;align-items:center;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:18px;margin:0 auto 0 0}h2{font-size:14px;margin:0 0 10px}
+button,input,select,textarea{font:inherit;padding:7px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+button{cursor:pointer}button.go{background:var(--accent);border-color:var(--accent);color:#fff}button.stop{color:var(--bad)}button.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+main{padding:16px 20px;max-width:1150px;margin:auto}.grid{display:grid;grid-template-columns:3fr 2fr;gap:16px}
+@media(max-width:800px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px;overflow-x:auto}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+#chat{height:380px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:4px}
+.m{max-width:80%;padding:8px 12px;border-radius:12px;background:#eef2f0}.m.customer{align-self:flex-end;background:#d7efe6}
+.m small{display:block;color:var(--mute);font-size:11px}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500;font-size:12px}
+.tag{font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid var(--line)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.kpis .card{margin:0}.kpis b{display:block;font-size:26px}
+.bar{height:8px;background:var(--accent);border-radius:4px}.mute{color:var(--mute)}
+tr.click{cursor:pointer}textarea{width:100%;height:280px;font:13px ui-monospace,monospace}[hidden]{display:none!important}
+</style></head><body>
+<header><h1>Nest Homes · AI Voice Agent</h1>
+<button data-tab="call" class="on">Call</button><button data-tab="dash">Dashboard</button><button data-tab="conf">Rules</button></header>
+<main>
+<section id="call">
+ <div class="card"><div class="row">
+   <input id="phone" value="9876543210" aria-label="Customer phone" size="12">
+   <select id="dir" aria-label="Direction"><option value="inbound">Inbound</option><option value="outbound">Outbound</option></select>
+   <select id="lang" aria-label="Language"><option value="en">English</option><option value="ta">தமிழ்</option></select>
+   <button class="go" id="startBtn">Start call</button><button class="stop" id="endBtn" disabled>Hang up</button>
+   <span id="status" class="mute">Idle</span></div>
+  <div class="row"><label><input type="checkbox" id="voice" checked> Voice (mic + speaker)</label>
+   <label><input type="checkbox" id="rec"> Customer consents to recording</label>
+   <label><input type="checkbox" id="barge"> Voice barge-in (use headphones)</label></div></div>
+ <div class="grid">
+  <div class="card"><div id="chat" aria-live="polite"></div>
+   <div class="row" style="margin-top:8px"><input id="text" placeholder="Or type what the customer says" style="flex:1" aria-label="Customer message">
+   <button id="sendBtn">Send</button><button id="intBtn">Interrupt</button></div></div>
+  <div>
+   <div class="card"><h2>Customer record (live)</h2><table id="facts"></table></div>
+   <div class="card"><h2>Change ledger</h2><table id="ledger"></table></div>
+  </div></div>
+</section>
+<section id="dash" hidden>
+ <div class="kpis" id="kpis"></div>
+ <div class="grid"><div class="card"><h2>Outcomes</h2><table id="outcomes"></table></div>
+  <div class="card"><h2>Failure reasons</h2><table id="failures"></table></div></div>
+ <div class="card"><h2>Calls (click for transcript)</h2><table id="calls"></table></div>
+ <div class="card" id="detail" hidden></div>
+</section>
+<section id="conf" hidden><div class="card"><h2>Qualification rules, limits and FAQ</h2>
+ <textarea id="rules" spellcheck="false" aria-label="Rules JSON"></textarea>
+ <div class="row"><button class="go" id="saveRules">Save</button><span id="ruleMsg" class="mute"></span></div></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const api=async(url,method="GET",body)=>{const r=await fetch(url,{method,headers:{"X-App":"voice-agent"},body:body instanceof Blob?body:body&&JSON.stringify(body)});const d=await r.json();if(!r.ok)throw new Error(d.error);return d};
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let callId=null,lang="en",ended=true,rec=null,speaking=false,agentText="",silenceTimer=null,busy=false,interrupted=false,recorder=null,chunks=[],errors=0;
+
+function status(t){$("status").textContent=t}
+function render(call){
+ const s=call.state; lang=s.lang; $("lang").value=lang;
+ $("chat").innerHTML=call.messages.map(m=>`<div class="m ${m.role}">${esc(m.text)}<small>${m.role}${m.meta?" · "+esc(m.meta):""}</small></div>`).join("");
+ $("chat").scrollTop=1e9;
+ const rows=["name","requirement","location","budget","interest","callback_time"].map(k=>`<tr><th>${k.replace("_"," ")}</th><td>${esc(s.facts[k]??"—")}${k==="budget"&&s.facts[k]?" lakh":""}</td></tr>`);
+ rows.push(`<tr><th>lead</th><td><span class="tag">${esc(call.grade)} · ${call.score}/100</span></td></tr>`);
+ if(s.pending)rows.push(`<tr><th>clarifying</th><td style="color:var(--warn)">${esc(s.pending.field)}: ${esc(s.pending.old)} vs ${esc(s.pending.new)}</td></tr>`);
+ if(s.ended)rows.push(`<tr><th>outcome</th><td>${esc(s.outcome)}${s.failure?" — "+esc(s.failure):""}</td></tr>`);
+ $("facts").innerHTML=rows.join("");
+ $("ledger").innerHTML="<tr><th>turn</th><th>field</th><th>change</th><th>status</th></tr>"+s.ledger.map(e=>`<tr><td>${e.turn}</td><td>${e.field}</td><td>${e.old!=null?esc(e.old)+" → ":""}${esc(e.value??"—")}</td><td>${e.status.replace("_"," ")}</td></tr>`).join("");
+}
+function stopListening(){clearTimeout(silenceTimer);if(rec){rec.onend=rec.onresult=rec.onerror=null;rec.abort();rec=null}}
+function armSilence(){clearTimeout(silenceTimer);if($("voice").checked&&!ended)silenceTimer=setTimeout(()=>send("","silence"),8000)}
+function listen(){
+ if(!SR||!$("voice").checked||ended||rec)return;
+ rec=new SR(); rec.lang=lang==="ta"?"ta-IN":"en-IN"; rec.interimResults=true; rec.continuous=false;
+ rec.onresult=e=>{
+  const r=e.results[e.results.length-1], t=r[0].transcript.trim();
+  clearTimeout(silenceTimer);
+  if(speaking){ // barge-in: ignore our own voice coming back through the mic
+   const clean=x=>x.toLowerCase().replace(/[^a-z0-9஀-௿ ]/g,"");
+   if(clean(t).length<3||clean(agentText).includes(clean(t)))return;
+   interrupt();
+  }
+  status("Heard: "+t);
+  if(r.isFinal){errors=0;send(t)}
+ };
+ rec.onerror=e=>{
+  if(e.error==="not-allowed"){status("Microphone blocked: allow it or type instead");$("voice").checked=false}
+  else if(e.error!=="no-speech"&&e.error!=="aborted"){errors++;status("Speech error: "+e.error);if(errors>=2){errors=0;send("","stt_error")}}
+ };
+ rec.onend=()=>{rec=null;if(!ended&&!busy)setTimeout(listen,250)};
+ rec.start(); if(!speaking){status("Listening ("+rec.lang+")");}
+}
+function speak(text){
+ return new Promise(done=>{
+  if(!$("voice").checked||!window.speechSynthesis)return done();
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text); u.lang=lang==="ta"?"ta-IN":"en-IN";
+  const v=speechSynthesis.getVoices().find(v=>v.lang.replace("_","-")===u.lang); if(v)u.voice=v;
+  else if(lang==="ta")status("No Tamil voice on this device — use Edge, or add a Tamil voice in OS settings");
+  speaking=true;agentText=text;u.onend=u.onerror=()=>{speaking=false;done()};
+  speechSynthesis.speak(u); if($("barge").checked)listen();
+ });
+}
+async function say(reply){
+ if(!$("barge").checked)stopListening();
+ await speak(reply);
+ if(ended){stopListening();return finishUi()}
+ if(rec&&rec.lang!==(lang==="ta"?"ta-IN":"en-IN"))stopListening();
+ listen();armSilence();
+}
+function interrupt(){if(speaking){interrupted=true;speechSynthesis.cancel();speaking=false;status("Interrupted — listening")}}
+async function send(text,event){
+ if(ended||busy||(!text&&!event))return;
+ busy=true;stopListening();speechSynthesis?.cancel();speaking=false;
+ try{const d=await api(`/api/calls/${callId}/turn`,"POST",{text,event,interrupted});interrupted=false;render(d.call);ended=d.call.state.ended;busy=false;await say(d.reply)}
+ catch(e){busy=false;status("Server error: "+e.message+" — retrying mic");listen();armSilence()}
+}
+async function startRecording(){
+ recorder=null;chunks=[];
+ if(!$("rec").checked||!$("voice").checked)return;
+ try{const stream=await navigator.mediaDevices.getUserMedia({audio:true});recorder=new MediaRecorder(stream);recorder.ondataavailable=e=>chunks.push(e.data);recorder.start()}
+ catch(e){status("Recording unavailable: "+e.message)}
+}
+function finishUi(){
+ $("endBtn").disabled=true;$("startBtn").disabled=false;status("Call ended");
+ if(recorder&&recorder.state!=="inactive"){const id=callId,r=recorder;r.onstop=async()=>{r.stream.getTracks().forEach(t=>t.stop());await api(`/api/calls/${id}/audio`,"POST",new Blob(chunks,{type:"audio/webm"}))};r.stop()}
+}
+$("startBtn").onclick=async()=>{
+ try{
+  if(!SR&&$("voice").checked){$("voice").checked=false;alert("This browser has no speech recognition. Use Chrome or Edge, or type.")}
+  const d=await api("/api/calls","POST",{phone:$("phone").value,direction:$("dir").value,lang:$("lang").value});
+  callId=d.id;ended=false;busy=false;errors=0;$("startBtn").disabled=true;$("endBtn").disabled=false;render(d.call);status("Connected");
+  await startRecording();say(d.reply);
+ }catch(e){status(e.message)}
+};
+$("endBtn").onclick=async()=>{ended=true;stopListening();speechSynthesis?.cancel();const d=await api(`/api/calls/${callId}/end`,"POST",{reason:"hung up before completion"});render(d.call);finishUi()};
+$("sendBtn").onclick=()=>{const t=$("text").value.trim();if(speaking)interrupted=true;$("text").value="";send(t)};
+$("text").onkeydown=e=>{if(e.key==="Enter")$("sendBtn").click()};
+$("text").oninput=()=>clearTimeout(silenceTimer);
+$("intBtn").onclick=()=>{interrupt();stopListening();listen();armSilence()};
+
+const table=(obj)=>{const max=Math.max(1,...Object.values(obj));return Object.entries(obj).map(([k,v])=>`<tr><td>${esc(k.replaceAll("_"," "))}</td><td style="width:50%"><div class="bar" style="width:${v/max*100}%"></div></td><td>${v}</td></tr>`).join("")||"<tr><td class=mute>None yet</td></tr>"};
+async function dashboard(){
+ const s=await api("/api/stats");
+ const q=(s.outcomes.qualified||0);
+ $("kpis").innerHTML=[["Total calls",s.total],["Completed",s.completed],["Qualified",q],["Qualification rate",s.completed?Math.round(q/s.completed*100)+"%":"—"],["Avg duration",s.avg_duration+" s"],["Hot leads",s.grades.hot||0]].map(([a,b])=>`<div class="card"><span class="mute">${a}</span><b>${b}</b></div>`).join("");
+ $("outcomes").innerHTML=table(s.outcomes);$("failures").innerHTML=table(s.failures);
+ $("calls").innerHTML="<tr><th>#</th><th>phone</th><th>type</th><th>status</th><th>duration</th><th>outcome</th><th>lead</th><th>failure reason</th></tr>"+s.calls.map(c=>`<tr class="click" tabindex="0" data-id="${c.id}"><td>${c.id}</td><td>${esc(c.phone)}</td><td>${c.direction}</td><td>${c.status.replace("_"," ")}</td><td>${c.duration}s</td><td>${esc((c.outcome||"—").replaceAll("_"," "))}</td><td><span class="tag">${c.grade} ${c.score}</span></td><td>${esc(c.failure||"")}</td></tr>`).join("");
+}
+$("calls").onclick=async e=>{const tr=e.target.closest("tr.click");if(!tr)return;const c=await api("/api/calls/"+tr.dataset.id);$("detail").hidden=false;
+ $("detail").innerHTML=`<h2>Call #${c.id}</h2><p>${esc(c.summary)}</p>${c.audio?`<audio controls src="${c.audio}"></audio>`:'<p class="mute">No recording (no consent or text mode)</p>'}<table>${c.messages.map(m=>`<tr><th>${m.role}</th><td>${esc(m.text)}</td></tr>`).join("")}</table>`;$("detail").scrollIntoView()};
+$("calls").onkeydown=e=>{if(e.key==="Enter")e.target.click()};
+$("saveRules").onclick=async()=>{try{await api("/api/rules","PUT",JSON.parse($("rules").value));$("ruleMsg").textContent="Saved. Applies from the next turn."}catch(e){$("ruleMsg").textContent="Not saved: "+e.message}};
+document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=async()=>{
+ document.querySelectorAll("[data-tab]").forEach(x=>x.classList.toggle("on",x===b));
+ ["call","dash","conf"].forEach(i=>$(i).hidden=i!==b.dataset.tab);
+ if(b.dataset.tab==="dash")dashboard();
+ if(b.dataset.tab==="conf")$("rules").value=JSON.stringify(await api("/api/rules"),null,2);
+});
+</script></body></html>

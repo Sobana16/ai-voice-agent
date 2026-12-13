@@ -1,0 +1,4 @@
+.env
+calls.db
+recordings/
+__pycache__/

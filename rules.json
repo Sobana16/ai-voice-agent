@@ -1,0 +1,14 @@
+{
+  "business": {"name": "Nest Homes", "agent_name": "Priya"},
+  "locations": ["Velachery", "OMR", "Tambaram", "Porur", "Anna Nagar"],
+  "min_budget_lakhs": {"1": 35, "2": 55, "3": 85, "4": 140},
+  "weights": {"budget_fit": 40, "location_served": 20, "interest": {"high": 30, "medium": 20, "low": 0}, "callback_given": 10},
+  "thresholds": {"hot": 75, "warm": 45},
+  "limits": {"silence_prompts": 2, "slot_retries": 2, "unclear_retries": 3},
+  "faq": [
+    {"keys": ["loan", "emi", "லோன்", "கடன்"], "en": "Yes, we help arrange home loans through partner banks.", "ta": "ஆமாங்க, partner banks மூலம் home loan ஏற்பாடு செய்து தருவோம்."},
+    {"keys": ["office", "address", "ஆபீஸ்", "அலுவலகம்"], "en": "Our office is in T Nagar, open 10 AM to 7 PM.", "ta": "எங்க office T Nagar-ல இருக்கு, காலை 10 முதல் மாலை 7 வரை."},
+    {"keys": ["parking", "பார்க்கிங்"], "en": "Every flat comes with one covered car park.", "ta": "ஒவ்வொரு flat-க்கும் ஒரு covered car parking உண்டு."},
+    {"keys": ["possession", "handover", "ready to move", "எப்போ கிடைக்கும்"], "en": "Handover dates differ by project; our advisor will confirm them.", "ta": "Handover தேதி project-ஐ பொறுத்து மாறும்; எங்க advisor உறுதி செய்வார்."}
+  ]
+}
